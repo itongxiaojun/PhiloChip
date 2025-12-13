@@ -1,0 +1,125 @@
+* SSD存储晶粒模拟电路部分 - ngspice实现
+* 包含：浮栅存储单元、电荷泵、sense amplifier
+
+.title SSD Analog Circuits
+
+* 电源定义
+Vdd vdd 0 DC 3.3V
+Vss vss 0 DC 0V
+
+* 浮栅存储单元模型
+.subckt floating_gate_cell drain gate source bulk data_out
+* 简化的浮栅晶体管模型
+* 实际需要复杂的物理模型
+
+* 控制栅
+Mcg drain gate_eff source bulk nfet_cg w=0.1u l=0.028u
+
+* 浮栅电容耦合
+Cfg gate_eff floating_gate 1e-15
+Ctunnel floating_gate source 1e-17
+
+* 浮栅电荷存储 (用电容模拟)
+Cfg floating_gate 0 1e-16
+
+* 阈值电压随存储电荷变化 (简化模型)
+Evth gate_eff 0 VCVS floating_gate 0 -0.1
+
+* 读取电流检测
+Gread data_out 0 drain source 1e-6
+
+.model nfet_cg nmos level=1 vth0=1.0 kp=100u
+.ends floating_gate_cell
+
+* 电荷泵电路 (3.3V → 18V)
+.subckt charge_pump vin vout
+* 4级电荷泵
+
+* 振荡器 (简化)
+Vosc osc 0 PULSE(0 3.3 0 1n 1n 50n 100n)
+
+* 第1级
+C1 vin n1 10p
+D1 vin n1 diode_model
+M1 n1 osc n2 0 nfet w=10u l=0.5u
+
+* 第2级  
+C2 n2 n3 10p
+D2 n2 n3 diode_model
+M2 n3 osc_inv n4 0 nfet w=10u l=0.5u
+
+* 第3级
+C3 n4 n5 10p  
+D3 n4 n5 diode_model
+M3 n5 osc n6 0 nfet w=10u l=0.5u
+
+* 第4级
+C4 n6 vout 10p
+D4 n6 vout diode_model
+M4 vout osc_inv 0 0 nfet w=10u l=0.5u
+
+* 反相器
+Einv osc_inv 0 osc 0 -1
+
+.model diode_model d is=1e-14 rs=10
+.model nfet nmos level=1 vth0=0.7 kp=100u
+.ends charge_pump
+
+* Sense Amplifier (读取放大器)
+.subckt sense_amp data_in ref_voltage data_out enable
+* 差分放大器结构
+
+* 输入差分对
+M1 n1 data_in n3 vdd pfet w=5u l=0.5u
+M2 n2 ref_voltage n3 vdd pfet w=5u l=0.5u
+
+* 电流镜负载
+M3 n1 n1 vss vss nfet w=2u l=0.5u  
+M4 n2 n1 vss vss nfet w=2u l=0.5u
+
+* 尾电流源
+M5 n3 enable vdd vdd pfet w=10u l=0.5u
+
+* 输出缓冲
+M6 data_out n2 vdd vdd pfet w=20u l=0.5u
+M7 data_out n2 vss vss nfet w=10u l=0.5u
+
+.model pfet pmos level=1 vth0=-0.7 kp=50u
+.model nfet nmos level=1 vth0=0.7 kp=100u
+.ends sense_amp
+
+* 顶层电路实例化
+Xcp1 vdd vpp charge_pump
+Xcell1 bl wl sl bulk cell_out floating_gate_cell  
+Xsa1 cell_out vref data_out enable sense_amp
+
+* 参考电压
+Vref vref 0 DC 1.5V
+Venable enable 0 DC 3.3V
+
+* 信号源
+Vwl wl 0 PULSE(0 5 10n 1n 1n 100n 200n)
+Vbl bl 0 DC 1.0V
+Vsl sl 0 DC 0V
+Vbulk bulk 0 DC 0V
+
+* 仿真控制
+.control
+* 瞬态分析
+tran 1n 500n
+
+* 绘制波形
+plot v(wl) v(cell_out) v(data_out)
+plot v(vpp)
+
+* DC分析
+dc vwl 0 5 0.1
+
+* AC分析  
+ac dec 10 1 1G
+
+.endc
+
+* 输出控制
+.option post=1
+.end
